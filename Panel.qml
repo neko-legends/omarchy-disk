@@ -15,6 +15,12 @@ import "Model.js" as Model
 // Drives come from the bundled disks.sh, which only runs findmnt and lsblk.
 // It runs when the panel opens, every 10s while it is open, and once a minute
 // otherwise so the bar icon can warn when a drive is nearly full.
+//
+// While the panel is open, io.sh reads each drive's read/write counters from
+// /sys every few seconds (3 by default), and each row shows how fast the drive
+// is reading and writing right now, with a drive light on its icon. Activity
+// is always a speed (MB/s), never a percent, so it can't be mistaken for how
+// full the drive is ("62% full").
 Panel {
   id: root
   moduleName: "nekolegends.disks"
@@ -35,6 +41,12 @@ Panel {
     return typeof f === "string" ? f.trim() : ""
   }
 
+  readonly property int activityInterval: {
+    var v = Number(setting("activityInterval", 3))
+    return isFinite(v) && v >= 1 && v <= 60 ? Math.round(v * 1000) : 3000
+  }
+
+  readonly property string ioScriptPath: decodeURIComponent(String(Qt.resolvedUrl("io.sh")).replace(/^file:\/\//, ""))
   readonly property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("disks.sh")).replace(/^file:\/\//, ""))
   readonly property string colorsPath: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme/colors.toml"
 
@@ -59,6 +71,16 @@ Panel {
   readonly property color okColor: Model.themeColor(themeToml, "blue") || Commons.Color.accent
   readonly property color warnColor: Model.themeColor(themeToml, "yellow") || "#e0af68"
   readonly property color criticalColor: Model.themeColor(themeToml, "red") || Commons.Color.urgent
+
+  readonly property color activityColor: Model.themeColor(themeToml, "green") || "#9ece6a"
+
+  // Activity: the last counter snapshot and the rates worked out from it.
+  // Below ACTIVE_BYTES per second a drive counts as idle (journal trickle).
+  readonly property real activeBytes: 4096
+  property var ioPrev: null
+  property real ioPrevTime: 0
+  property var ioRates: ({})
+  property bool ioReady: false
 
   // Keyboard cursor, shared with mouse hover so only one row lights up.
   property int selectedIndex: 0
@@ -102,9 +124,48 @@ Panel {
 
   function sample() { if (!proc.running) proc.running = true }
 
+  function sampleIo() {
+    if (ioProc.running) return
+    var names = Model.knames(disks)
+    if (names.length === 0) return
+    ioProc.command = ["bash", root.ioScriptPath].concat(names)
+    ioProc.running = true
+  }
+
+  function updateIo(text) {
+    var now = Date.now()
+    var next = Model.parseIo(text)
+    if (ioPrev) {
+      ioRates = Model.rates(ioPrev, next, now - ioPrevTime)
+      ioReady = true
+    }
+    ioPrev = next
+    ioPrevTime = now
+  }
+
+  function resetIo() {
+    ioPrev = null
+    ioPrevTime = 0
+    ioRates = ({})
+    ioReady = false
+  }
+
+  function rateOf(d) { return d && d.kname ? (ioRates[d.kname] || null) : null }
+  function isActive(r) { return !!r && r.read + r.write >= activeBytes }
+  function speed(n) { return strings.t("speed").arg(size(n)) }
+
+  function activityText(d) {
+    if (!ioReady) return strings.t("activity.measuring")
+    var r = rateOf(d)
+    if (!r) return strings.t("activity.unavailable")
+    if (!isActive(r)) return strings.t("activity.idle")
+    return strings.t("activity.rates").arg(speed(r.read)).arg(speed(r.write))
+  }
+
   function update(text) {
     allDisks = Model.parse(text)
     loaded = true
+    if (opened && !ioPrev) sampleIo()
     if (selectedIndex > disks.length - 1) selectedIndex = Math.max(0, disks.length - 1)
   }
 
@@ -147,6 +208,11 @@ Panel {
       selectedIndex = 0
       colorsFile.reload()
       sample()
+      // Counters from the last time the panel was open would average the
+      // whole gap; start fresh and take a quick second reading.
+      resetIo()
+      sampleIo()
+      ioWarmup.restart()
     }
   }
   Component.onCompleted: sample()
@@ -170,6 +236,25 @@ Panel {
     id: proc
     command: ["bash", root.scriptPath]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.update(text) }
+  }
+
+  Process {
+    id: ioProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateIo(text) }
+  }
+
+  // First rates one second after opening, then every activityInterval.
+  Timer {
+    id: ioWarmup
+    interval: 1000
+    onTriggered: root.sampleIo()
+  }
+
+  Timer {
+    interval: root.activityInterval
+    running: root.opened
+    repeat: true
+    onTriggered: root.sampleIo()
   }
 
   Timer {
@@ -286,11 +371,14 @@ Panel {
     font.family: root.bar.fontFamily
   }
 
-  // One drive: kind icon | name (mount) ... % | usage bar | used · free of total
+  // One drive: kind icon | name (mount) ... % full | usage bar |
+  // used · free of total | drive light + read/write speed
   component DiskRow: CursorSurface {
     id: row
     required property var modelData
     required property int index
+    readonly property var rate: root.rateOf(modelData)
+    readonly property bool active: root.isActive(rate)
     readonly property real fraction: Model.fraction(modelData)
     readonly property color fillColor: root.levelColor(fraction)
 
@@ -327,6 +415,18 @@ Panel {
         text: root.kindIcon(row.modelData.kind)
         color: Math.round(row.fraction * 100) / 100 >= root.criticalAt ? row.fillColor : root.bar.foreground
         font.pixelSize: Style.font.display
+      }
+
+      // Drive light: lit while the drive is reading or writing.
+      Rectangle {
+        visible: row.modelData.kname !== ""
+        width: Style.space(7)
+        height: width
+        radius: width / 2
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        color: row.active ? root.activityColor : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+        Behavior on color { ColorAnimation { duration: Style.duration(160) } }
       }
     }
 
@@ -367,7 +467,7 @@ Panel {
         PlainText {
           id: pctText
           anchors.right: parent.right
-          text: root.pct(row.fraction)
+          text: strings.t("percentFull").arg(root.pct(row.fraction))
           color: Math.round(row.fraction * 100) / 100 >= root.warnAt ? row.fillColor : root.bar.foreground
           font.pixelSize: Style.font.bodySmall
           font.bold: true
@@ -415,6 +515,32 @@ Panel {
           text: strings.t("freeOf").arg(root.size(row.modelData.avail)).arg(root.size(row.modelData.size))
           opacity: 0.75
           font.pixelSize: Style.font.caption
+        }
+      }
+
+      // Activity: a speed, on its own line, so it reads differently from the
+      // space numbers above.
+      Item {
+        visible: row.modelData.kname !== ""
+        width: parent.width
+        implicitHeight: activityLabel.implicitHeight
+
+        PlainText {
+          id: activityLabel
+          anchors.left: parent.left
+          text: strings.t("activity")
+          opacity: 0.5
+          font.pixelSize: Style.font.caption
+        }
+        PlainText {
+          anchors.left: activityLabel.right
+          anchors.leftMargin: Style.space(8)
+          anchors.right: parent.right
+          text: root.activityText(row.modelData)
+          color: row.active ? root.activityColor : root.bar.foreground
+          opacity: row.active ? 1 : 0.5
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
         }
       }
     }

@@ -1,12 +1,18 @@
 {
   "title": "Disks",
   "system": "System",
-  "drives": { "one": "%1 drive", "other": "%1 drives" },
+  "drives": {
+    "one": "%1 drive",
+    "other": "%1 drives"
+  },
   "totalFree": "%1 free of %2",
   "used": "%1 used",
   "freeOf": "%1 free of %2",
   "tooltip": "Disks: %1 free of %2",
-  "nearlyFull": { "one": "%1 drive nearly full", "other": "%1 drives nearly full" },
+  "nearlyFull": {
+    "one": "%1 drive nearly full",
+    "other": "%1 drives nearly full"
+  },
   "empty": "No mounted drives found.",
   "kind.nvme": "NVMe SSD",
   "kind.ssd": "SSD",
@@ -15,5 +21,12 @@
   "kind.sd": "SD card",
   "kind.optical": "Optical drive",
   "kind.network": "Network drive",
-  "kind.drive": "Drive"
+  "kind.drive": "Drive",
+  "percentFull": "%1 full",
+  "speed": "%1/s",
+  "activity": "Activity",
+  "activity.rates": "Read %1 · Write %2",
+  "activity.idle": "Idle",
+  "activity.measuring": "Measuring…",
+  "activity.unavailable": "Not available"
 }

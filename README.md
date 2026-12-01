@@ -2,9 +2,10 @@
 
 A "This PC" drive view for the [Omarchy](https://omarchy.org/) bar. Click the
 drive icon and you get every mounted drive with a usage bar, the space used
-and free, and a click to open it in your file manager.
+and free, which drives are busy reading or writing right now, and a click to
+open one in your file manager.
 
-![The Disks panel: one usage bar per drive, colored by how full it is](docs/panel.png)
+![The Disks panel: a usage bar per drive colored by how full it is, with live read/write activity under each](docs/panel.png)
 
 ## What it does
 
@@ -12,10 +13,17 @@ and free, and a click to open it in your file manager.
   and network shares (NFS, SMB, SSHFS) each get an icon for their kind.
 - **A bar for each drive.** The filled part on the left is the space in use;
   the empty part on the right is what's free. Under it: `716 GB used` and
-  `1.12 TB free of 1.82 TB`.
+  `1.12 TB free of 1.82 TB`. The percent at the top right says how full the
+  drive is: `62% full`.
 - **Colors that warn you.** The bar uses your theme's blue, turns yellow at
   75% full and red at 90%. When any drive is past 90%, the bar icon turns red
   too, so you notice before it fills up.
+- **See which drive is busy.** While the panel is open, each drive shows how
+  fast it's reading and writing right now (`Read 362 MB/s · Write 0 B/s`),
+  updated every 3 seconds. A small light on the drive icon turns green while
+  the drive is working, like the activity light on a PC case. Quiet drives
+  say `Idle`. Activity is always a speed, never a percent, so it can't be
+  mixed up with how full a drive is. Network shares have no activity line.
 - **Click to open.** Click a drive and it opens in your file manager (Files
   on a stock Omarchy). Arrow keys or `j`/`k` move between drives, Enter opens
   one, `r` refreshes, Esc closes.
@@ -79,7 +87,8 @@ The shell reloads it as soon as you save.
   "criticalAt": 0.9,
   "alertInBar": true,
   "showLabel": false,
-  "fileManager": ""
+  "fileManager": "",
+  "activityInterval": 3
 }
 ```
 
@@ -90,6 +99,7 @@ The shell reloads it as soon as you save.
 | `criticalAt` | `0.9` | How full before it turns red. |
 | `alertInBar` | `true` | Turn the bar icon red when any drive is past `criticalAt`. |
 | `showLabel` | `false` | Show the free space on `/` next to the bar icon. Right-click toggles it. |
+| `activityInterval` | `3` | Seconds between activity updates while the panel is open (1–60). |
 | `fileManager` | `""` | Command to open a drive with, e.g. `"nautilus"` or `"thunar"`. Empty means `xdg-open`, your default file manager. |
 
 ## How it works
@@ -100,6 +110,12 @@ It doesn't write anything, needs no root, and makes no network calls. It runs
 when you open the panel, every 10 seconds while the panel is open, and once a
 minute otherwise. A stuck network mount can't hang it: the scan gives up after
 5 seconds.
+
+Activity comes from `io.sh`, which reads each drive's read and write counters
+from `/sys/class/block/<device>/stat` and nothing else. The panel compares
+two readings to get bytes per second. It only runs while the panel is open,
+so a closed panel costs nothing. For an encrypted drive (LUKS) the activity
+is measured on the unlocked volume, which is the drive you're using.
 
 Sizes use binary units with the familiar labels (1 GB = 1024³ bytes), the same
 way `df -h` and Windows Explorer show them. "Free" is the space you can
@@ -114,9 +130,10 @@ panels. Drive names and mount points are shown as plain text only.
 ```bash
 git clone https://github.com/neko-legends/omarchy-disk.git
 cd omarchy-disk
-node --test tests                 # parsing, sizes, colors
+node --test tests                 # parsing, sizes, colors, activity rates
 omarchy plugin validate .         # manifest check
 bash disks.sh                     # what the panel will see
+bash io.sh sda1 nvme0n1p2         # raw activity counters
 ```
 
 To try changes, copy the folder to `~/.config/omarchy/plugins/nekolegends.disks/`

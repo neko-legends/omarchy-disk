@@ -4,6 +4,7 @@
 
 var MAX_INPUT = 65536
 var MAX_DISKS = 64
+var KNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 var KINDS = ["nvme", "ssd", "hdd", "usb", "sd", "optical", "network", "drive"]
 
 function text(raw, max) {
@@ -21,7 +22,8 @@ function parse(input) {
   var lines = String(input || "").slice(0, MAX_INPUT).split("\n")
   for (var i = 0; i < lines.length && out.length < MAX_DISKS; i++) {
     var f = lines[i].split("\t")
-    if (f.length !== 10 || f[0] !== "disk") continue
+    // 11 fields since kname was added; 10 still parses (no activity shown).
+    if ((f.length !== 10 && f.length !== 11) || f[0] !== "disk") continue
     var size = count(f[3]), used = count(f[4]), avail = count(f[5])
     if (isNaN(size) || isNaN(used) || isNaN(avail) || size <= 0) continue
     var mount = text(f[6], 200)
@@ -36,7 +38,8 @@ function parse(input) {
       mount: mount,
       label: text(f[7], 64),
       kind: KINDS.indexOf(kind) >= 0 ? kind : "drive",
-      model: text(f[9], 80)
+      model: text(f[9], 80),
+      kname: f.length === 11 && KNAME.test(f[10]) ? f[10] : ""
     })
   }
   return sortDisks(out)
@@ -104,6 +107,44 @@ function totals(disks) {
   return t
 }
 
+// Kernel names to sample activity for, without duplicates.
+function knames(disks) {
+  var out = []
+  for (var i = 0; i < disks.length; i++) {
+    var k = disks[i].kname
+    if (k && out.indexOf(k) < 0) out.push(k)
+  }
+  return out
+}
+
+// io.sh lines -> { kname: [sectorsRead, sectorsWritten] }
+function parseIo(input) {
+  var out = {}
+  var lines = String(input || "").slice(0, MAX_INPUT).split("\n")
+  for (var i = 0; i < lines.length && i < MAX_DISKS; i++) {
+    var f = lines[i].split("\t")
+    if (f.length !== 4 || f[0] !== "io" || !KNAME.test(f[1])) continue
+    var r = count(f[2]), w = count(f[3])
+    if (isNaN(r) || isNaN(w)) continue
+    out[f[1]] = [r, w]
+  }
+  return out
+}
+
+// Bytes per second read and written between two counter snapshots. A counter
+// that went backwards (device re-attached) or a missing one gives no rate.
+function rates(prev, next, ms) {
+  var out = {}
+  if (!prev || !next || !(ms > 0)) return out
+  for (var k in next) {
+    if (!Object.prototype.hasOwnProperty.call(next, k) || !Object.prototype.hasOwnProperty.call(prev, k)) continue
+    var dr = next[k][0] - prev[k][0], dw = next[k][1] - prev[k][1]
+    if (dr < 0 || dw < 0) continue
+    out[k] = { read: dr * 512 * 1000 / ms, write: dw * 512 * 1000 / ms }
+  }
+  return out
+}
+
 // Reads a named color ("blue = \"#7aa2f7\"") from an Omarchy colors.toml.
 function themeColor(toml, key) {
   var re = new RegExp("^\\s*" + key + "\\s*=\\s*[\"']?(#[0-9a-fA-F]{6})[\"']?\\s*(#.*)?$", "m")
@@ -113,5 +154,5 @@ function themeColor(toml, key) {
 
 if (typeof module !== "undefined") {
   module.exports = { parse: parse, visible: visible, fraction: fraction, level: level, bytes: bytes,
-    name: name, totals: totals, themeColor: themeColor, sortDisks: sortDisks }
+    name: name, totals: totals, knames: knames, parseIo: parseIo, rates: rates, themeColor: themeColor, sortDisks: sortDisks }
 }

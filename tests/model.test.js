@@ -70,3 +70,25 @@ test("reads named theme colors", () => {
   assert.strictEqual(M.themeColor(toml, "yellow"), "")
   assert.strictEqual(M.themeColor('blue = "red; x"', "blue"), "")
 })
+
+test("reads the kernel name for activity, and still parses the old format", () => {
+  const withK = M.parse(line("/", 10, 1, 9) + "\tdm-0")
+  assert.strictEqual(withK[0].kname, "dm-0")
+  assert.strictEqual(M.parse(line("/", 10, 1, 9))[0].kname, "")
+  assert.strictEqual(M.parse(line("/", 10, 1, 9) + "\t../etc")[0].kname, "")
+  assert.strictEqual(M.parse(line("/", 10, 1, 9) + "\t.hidden")[0].kname, "")
+  assert.deepStrictEqual(M.knames(M.parse([line("/", 10, 1, 9) + "\tsda1", line("/x", 10, 1, 9) + "\tsda1", line("/y", 10, 1, 9) + "\t"].join("\n"))), ["sda1"])
+})
+
+test("parses io counters and rejects junk", () => {
+  const io = M.parseIo("io\tsda1\t100\t200\nio\t../x\t1\t1\nio\tsdb\t-1\t2\nnope\tsdc\t1\t1\nio\tsdd\t1\n")
+  assert.deepStrictEqual(io, { sda1: [100, 200] })
+})
+
+test("activity rates in bytes per second", () => {
+  const r = M.rates({ sda1: [0, 0], sdb: [10, 10] }, { sda1: [2048, 1024], sdb: [5, 10], sdc: [1, 1] }, 2000)
+  assert.deepStrictEqual(r.sda1, { read: 524288, write: 262144 })
+  assert.strictEqual(r.sdb, undefined)   // counter went backwards
+  assert.strictEqual(r.sdc, undefined)   // no earlier sample
+  assert.deepStrictEqual(M.rates(null, { sda1: [1, 1] }, 1000), {})
+})

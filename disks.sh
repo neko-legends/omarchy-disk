@@ -1,6 +1,8 @@
 #!/bin/bash
 # Lists mounted drives for Panel.qml, one tab-separated line per filesystem:
-#   disk  device  fstype  sizeBytes  usedBytes  availBytes  mountpoint  label  kind  model
+#   disk  device  fstype  sizeBytes  usedBytes  availBytes  mountpoint  label  kind  model  kname
+# kname is the kernel block name (nvme0n1p2, dm-0) that io.sh reads activity
+# for; it is empty for network shares.
 # kind is one of nvme, ssd, hdd, usb, sd, optical, network, drive.
 # Reads only findmnt and lsblk; takes no arguments and never writes anything.
 
@@ -63,11 +65,13 @@ while read -r source fstype size used avail target label; do
   target=$(decode "$target")
   label=$(decode "$label")
   if [[ $NETWORK_FS == *" $fstype "* ]]; then
-    kind=network model=""
+    kind=network model="" kname=""
   else
     kind=$(kind_of "$dev" "$fstype")
     model=$(model_of "$dev")
+    kname=$(lsblk -ndo KNAME "$dev" 2>/dev/null | head -n1)
+    [[ $kname =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || kname=""
   fi
-  printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$(decode "$dev")" "$fstype" "$size" "$used" "$avail" "$target" "$label" "$kind" "$model"
+  printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$(decode "$dev")" "$fstype" "$size" "$used" "$avail" "$target" "$label" "$kind" "$model" "$kname"
 done
