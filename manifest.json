@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "nekolegends.disks",
+  "name": "Disks",
+  "version": "1.0.0",
+  "author": "Neko Legends",
+  "description": "See every mounted drive's used and free space at a glance, and open one in your file manager with a click",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Disks",
+    "description": "Drive icon in the bar; a panel of usage bars for every mounted drive",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
